@@ -34,11 +34,11 @@ Failures an agent ships that a human in a workshop wouldn't — embodied knowled
 - **Track each part's axial plane; close the stack-up against real contact faces.** In a layered/offset-plane mechanism, hold *which plane every part lives on*. When a part mates to one on a **different** plane, *something* must span the axial gap between their contact faces — a **standoff, step, shoulder, washer, or bearing stack** — so **assert the stack-up dimension** (accounting for part thicknesses), not just the projected mate, and **match the plane of parts already physically built** so a new part joins the existing stack instead of floating a plane off it. A real datum-placed "mate" surfaces this gap for free; a stick-figure layout hides it.
 - **Record each interface's source of truth before inventing one.** Before modeling anything that attaches to existing hardware, pin each interface to a source — **a measured existing part, a registry part ID, a drawing, or an explicit stated assumption** — and **search existing parts / the registry** for one that already exists, rather than building a substitute ("a tower") for a part that's on the bench or attaching to "nothing". Constraints the operator already stated — the fastener inventory, which side a cable exits, the plane a printed part sits on — are **inputs to hold**, not facts to silently re-derive, drop, or contradict (drawing 6 loose holes after "there are 4 nut-pairs" is the tell).
 
-## Toolchain — one shared CAD venv, owned by nobody's project
+## Toolchain — one shared CAD venv, not a project's
 
 build123d 0.10 (Python + OpenCascade via `cadquery-ocp`) gives real fillets, true shell, and STEP (editable B-rep) **and** STL (mesh) from one source; plus `trimesh` (section + proximity), `matplotlib` (Agg, headless), numpy.
 
-**The interpreter is `~/.venvs/cad/bin/python`.** It is a domain toolbox, not a project — no CAD project owns it, so no CAD project's deletion or cleanup can take it away. Create it if absent (idempotent, ~2 min, ~900 MB):
+**The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in Git Bash or WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~900 MB):
 ```bash
 # Guard on IMPORTABILITY, not on the binary existing — an interrupted create leaves
 # bin/python behind, and a binary-only test would skip the install and "succeed" empty.
@@ -53,10 +53,10 @@ build123d 0.10 (Python + OpenCascade via `cadquery-ocp`) gives real fillets, tru
 ~/.venvs/cad/bin/python -c "import build123d,trimesh,fcl,OCP; print('cad venv ok')"
 ```
 `uv venv` on an existing path re-creates it, so the repair branch is safe to re-run. Note the import names differ from the package names: `python-fcl`→`fcl`, `cadquery-ocp`→`OCP`.
-**The pins are load-bearing — do not drop them for "latest".** Unpinned, this resolves today to build123d 0.11.1 / trimesh 5.0.0 / `cadquery-ocp-novtk` — two major bumps away from the stack every existing CAD script in the estate was written and verified against. Upgrading is a deliberate act: bump the pins, re-run the existing `build*.py` scripts, and diff the exported STEP/STL against the previous output (STEP embeds a `FILE_NAME` timestamp — strip that line before diffing) before you trust it.
-**Do NOT borrow another project's venv, and do NOT glob `~/*/venv` for one** — that was the old advice here and it was wrong twice over: it made every CAD project depend on an unrelated project staying alive (the estate's whole CAD toolchain hung off `~/oak-d-iot-75-cradle/venv`, which is a *finished IoT cradle project*), and the glob happily lands on a **brew-python** venv that a `brew upgrade python@3.12` dangles. `uv venv` pins uv-managed CPython, which takes that specific failure off the table — not every failure: the venv still symlinks into `~/.local/share/uv/python/cpython-3.12.11-*/`, so a `uv python` prune, or restoring `~/.venvs/cad` onto a node without that interpreter, still breaks it. **The repair is always the create block above, never a hunt for a substitute venv.** Same rule for any *other* domain toolbox (`~/.venvs/web` for playwright/selenium/PIL) — reach for `~/.venvs/<domain>`, never a sibling project.
+**Keep the pins unless you mean to upgrade.** To upgrade: bump them, re-run your existing build scripts, and diff the exported STEP/STL against the previous output (STEP embeds a `FILE_NAME` timestamp — strip that line first). **ARM Linux (Raspberry Pi, Graviton) has no wheel for the pinned `cadquery-ocp`, nor for any `embreex`.** On 64-bit ARM Linux drop the version pins, leave out `cadquery-ocp` and `embreex`, and remove `OCP` from both import checks (current build123d uses a different kernel package; trimesh falls back to a slower ray caster). **Headless Linux or a container** also needs `apt-get install libgl1 libxrender1`.
+**Do NOT borrow another project's venv.** It disappears when that project is cleaned up, and one built on Homebrew's Python breaks at the next `brew upgrade`. If this venv breaks, re-run the create block.
 
-**Why 3.12:** `cadquery-ocp` has **no wheel for bleeding-edge CPython** (no cp314), so pin `--python 3.12` rather than letting uv pick the newest. Never `--break-system-packages`. On a Linux homelab node the same recipe works unchanged (uv resolves its own 3.12; don't reach for `/opt/homebrew`, which is Apple-Silicon-only).
+**Why 3.12:** `cadquery-ocp` has **no wheel for bleeding-edge CPython** (no cp314), so pin `--python 3.12` rather than letting uv pick the newest. Never `--break-system-packages`.
 
 **A project still owns its INPUTS.** The venv is shared; the STLs/STEPs/frames a build script loads are not. `trimesh.load('stl/front1.stl')` reading from a session scratchpad is the same bug one layer down — a script that can't re-run from a clean checkout of its own directory is already broken. Commit the inputs next to the script, or generate them in it.
 
@@ -74,7 +74,7 @@ Each iteration: render PNG, `Read` it, **and** attach a number.
 - **`faces().filter_by(Plane.XZ)` misclassifies cut faces on lofted/tilted solids** (empty section) → fall back to `trimesh.section` on the mesh.
 - **Make every constraint a falsifiable metric:**
   - *fit/clearance (two bodies):* `trimesh.proximity.signed_distance` / `closest_point`; report min/max/mean/σ; want 0 penetration.
-  - *wall thickness (one hollow body):* `signed_distance` against a watertight mesh of itself doesn't directly give it. Two ways: (a) take the `trimesh.section` at the cut and measure outer-edge → inner-edge distance numerically on the 2D section polygon; or (b) sample points on the outer surface (`mesh.sample(n)` filtered to outward-normal faces) and ray-cast inward (`mesh.ray.intersects_location`) — the first hit distance is the local wall. Report min/mean to confirm the intended thickness.
+  - *wall thickness (one hollow body):* `signed_distance` against a watertight mesh of itself doesn't directly give it. Two ways: (a) take the `trimesh.section` at the cut and measure outer-edge → inner-edge distance numerically on the 2D section polygon; or (b) sample points on the outer surface (`mesh.sample(n)` filtered to outward-normal faces) and ray-cast inward (`mesh.ray.intersects_location`) — the first hit distance is the local wall. **Start each ray just inside the surface** (`origin = point - normal * 1e-4`); started on it, a ray can hit its own face and the wall reads 0. Keep the nearest hit per ray, and report min/median to confirm the intended thickness (rays near an edge run along the side wall and inflate the mean).
   - *retention:* the cradle math below.
   - *printability:* the overhang math below.
 - **Assert the volume drop after every boolean cut** — the single highest-value check (catches wrong-direction extrudes, missed booleans).
@@ -98,8 +98,8 @@ Rough properties that set the numbers above (datasheet/molded reference — prin
 
 ## Geometry gotchas (each hit and solved)
 
-- **Winding sets extrude direction.** `extrude(sketch, +h)` follows the face normal; a **clockwise**-wound `Polygon` normals **−Z** → extrudes *downward*, and a CW cut profile silently **misses** the boolean (symptom: volume barely drops). `Rectangle`/`Trapezoid` helpers are CCW (safe); hand-built `Polygon([...])` is the trap — list points **CCW**. Assert the volume drop.
-- **OCC 3D offset dies on a `scale()`d sphere** (`Standard_Failure: BRep_API: command not done`, degenerate pole/seam). Build domes as a **loft of stacked ellipse sections** instead — also yields a vertical equator tangent that blends into a straight wall.
+- **Winding sets extrude direction.** `extrude(sketch, +h)` follows the face normal; in **algebra mode** (and `Face(Wire)`) a **clockwise**-wound `Polygon` normals **−Z** → extrudes *downward*, and a CW cut profile silently **misses** the boolean (symptom: volume barely drops). `Rectangle`/`Trapezoid` helpers are CCW (safe); hand-built `Polygon([...])` is the trap — list points **CCW**. Builder mode (`with BuildSketch()`) and `make_face()` flip the face up for you. Assert the volume drop.
+- **OCC 3D offset dies on a non-uniformly `scale()`d sphere** (`RuntimeError: offset Error`). Build domes as a **loft of stacked ellipse sections** instead — and measure the rim normal before blending into a straight wall, since a loft of a few sections isn't automatically vertical there.
 - **Uniform-wall open cap:** `offset(solid,+t) − solid`, then **`split` flat at the rim plane** → sharp planar edges → fillet **inner only**. Avoid `Kind.ARC`/`Kind.INTERSECTION` on curved offsets when an outer edge must stay sharp.
 - **Fillet radius ≥ wall thickness consumes the whole wall** — cap it (e.g. 0.5 mm on a 1 mm wall) and flag the judgment call.
 - **Don't blanket-mirror features.** A Y-mirror of an X-symmetric profile looks like a 180° rotation — flips chamfer/keying. Mirror only features referenced to the *moved* edge; edge-referenced features ("5 mm from wide edge") are flip-invariant and must NOT be mirrored (mirroring = regression).
@@ -115,7 +115,15 @@ A trough retains a cylinder only if **opening width < cylinder diameter**:
 `opening = 2·(r + clearance)·cos(wrap/2 − 90)` must be `< 2r`.
 - **`clearance`** = the print gap you cut the trough oversize by, in mm, **positive** (typical FDM 0.2–0.4 mm so the rod actually inserts; 0 only for a theoretical check). A bigger clearance *widens* the opening → harder to retain, so size wrap against the clearance you'll actually print.
 - **Angle convention: degrees.** The `90` is degrees and `wrap` is in degrees. In code, `math.cos` takes **radians** — convert: `math.cos(math.radians(wrap/2 - 90))`. A literal `math.cos(wrap/2 - 90)` is silently wrong.
-- Needs **wrap > 180°** by a real margin. 190° ≈ 99.6% of dia = **no retention** (lifts straight out). **~220° ≈ 1 mm constriction, grips ~67% of height** = real snap-fit (press in with slight wall flex).
+- **There is no universal wrap angle: solve it from the diameter and clearance.** 220° gave a 1.1 mm snap on a Ø34.1 barrel with 0.5 mm clearance. The same 220° with 0.4 mm clearance lets a rod of Ø12 or less lift straight out, because the opening is wider than the rod. Pick the constriction you want (`snap`, mm) and compute the wrap:
+  ```python
+  import math
+  def wrap_for(d, clearance, snap):
+      "Wrap angle (degrees) whose opening is `snap` mm narrower than a rod of diameter d."
+      assert clearance >= 0 and 0 < snap < d
+      return 180 + 2 * math.degrees(math.acos((d - snap) / (d + 2 * clearance)))
+  ```
+  `wrap_for(34.1, 0.5, 1.1)` → 220°; `wrap_for(8, 0.4, 0.5)` → 243°. A bigger `snap` needs more wall flex to press in, so check the strain (Material realizability) and print a test ring.
 - "Grip >50% of height" = lips past the equator; height gripped `= r·(1 + sin(wrap/2 − 90))`.
 
 ## Printability metric (FDM, support-free)
@@ -145,7 +153,7 @@ Warping is a printability failure the **CAD model** controls, the same way suppo
 
 - **Parametric, one source.** Knobs as constants at the top; a dimensional variant is a one-line change or a `VARIANTS` list, **not a forked file**.
 - **Emit BOTH variants, never overwrite one file** — `VARIANTS=[("cap_dev",False),("cap_sleek",True)]` writes both `.step/.stl`. Overwriting a single `cap.stl` lost a good cap once.
-- Driving Bambu Studio to slice: see memory `bambu-studio-computer-use` (native file dialogs are invisible to screenshots → `open -a BambuStudio file.stl`).
+- Opening a part in Bambu Studio without its file dialog (macOS): `open -a BambuStudio file.stl`.
 
 ## Common mistakes
 
@@ -155,10 +163,10 @@ Warping is a printability failure the **CAD model** controls, the same way suppo
 | "It renders solid" as proof | 3D plots have no occlusion — section + a number |
 | A metric computed from the input parameter / a guessed dimension | Self-confirming, not falsifying — probe the as-built solid (`assert bounding_box().max ≈ expected`); state guessed interfaces to the operator |
 | Verifying a feature's geometry but not whether it can EXIST in its material (self-tap at the tap-drill Ø, ~1 mm press-fit, PLA snap arm, load across layer lines) | Material-realizability pass — pilot ≈ pitch-Ø not tap-drill; press-fit ≤0.2 mm; strain under the material's allowable; don't load inter-layer (Z) in tension |
-| Borrowing another project's venv, or globbing `~/*/venv` for one | Use `~/.venvs/cad/bin/python` (create per Toolchain §). A project-owned venv rotates and dies with its project — cap-model/venv was deleted by a cleanup sweep, and the whole CAD estate once hung off a finished IoT project's brew-python venv |
+| Borrowing another project's venv | Use `~/.venvs/cad/bin/python` (create per Toolchain §); a project's venv dies with the project |
 | `shape.export_stl(...)` | Exports are free functions: `export_stl(shape, path)` |
-| CW-wound `Polygon` cut silently misses | List points CCW; assert volume drop per cut |
-| `offset()` on a `scale()`d sphere crashes | Loft stacked ellipse sections for domes |
+| CW-wound `Polygon` cut silently misses (algebra mode) | List points CCW; assert volume drop per cut |
+| `offset()` on a non-uniformly `scale()`d sphere crashes | Loft stacked ellipse sections for domes |
 | Blanket-mirroring all features | Mirror only moved-edge-referenced ones |
 | Flat print-bed face flagged as overhang | Exclude `centroid_z < ~0.6 mm` from the metric |
 | Trusting a photo for connector heights | Photo gives X/Y only; heights from part-type lookup → SAFE variant |
