@@ -38,7 +38,7 @@ Failures an agent ships that a human in a workshop wouldn't — embodied knowled
 
 build123d 0.10 (Python + OpenCascade via `cadquery-ocp`) gives real fillets, true shell, and STEP (editable B-rep) **and** STL (mesh) from one source; plus `trimesh` (section + proximity), `matplotlib` (Agg, headless), numpy.
 
-**The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in Git Bash or WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~900 MB):
+**The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`, so the block fails there). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~900 MB):
 ```bash
 # Guard on IMPORTABILITY, not on the binary existing — an interrupted create leaves
 # bin/python behind, and a binary-only test would skip the install and "succeed" empty.
@@ -74,7 +74,7 @@ Each iteration: render PNG, `Read` it, **and** attach a number.
 - **`faces().filter_by(Plane.XZ)` misclassifies cut faces on lofted/tilted solids** (empty section) → fall back to `trimesh.section` on the mesh.
 - **Make every constraint a falsifiable metric:**
   - *fit/clearance (two bodies):* `trimesh.proximity.signed_distance` / `closest_point`; report min/max/mean/σ; want 0 penetration.
-  - *wall thickness (one hollow body):* `signed_distance` against a watertight mesh of itself doesn't directly give it. Two ways: (a) take the `trimesh.section` at the cut and measure outer-edge → inner-edge distance numerically on the 2D section polygon; or (b) sample points on the outer surface (`mesh.sample(n)` filtered to outward-normal faces) and ray-cast inward (`mesh.ray.intersects_location`) — the first hit distance is the local wall. **Start each ray just inside the surface** (`origin = point - normal * 1e-4`); started on it, a ray can hit its own face and the wall reads 0. Keep the nearest hit per ray, and report min/median to confirm the intended thickness (rays near an edge run along the side wall and inflate the mean).
+  - *wall thickness (one hollow body):* `signed_distance` against a watertight mesh of itself doesn't directly give it. Two ways: (a) take the `trimesh.section` at the cut and measure outer-edge → inner-edge distance numerically on the 2D section polygon; or (b) sample points on the outer surface (`mesh.sample(n)`, keeping only points on the exterior: cavity faces also have normals pointing out of the material, so select by position or by face, not by normal) and ray-cast inward (`mesh.ray.intersects_location`) — the first hit distance is the local wall. **Start each ray just inside the surface** (`origin = point - normal * 1e-4`); started on it, a ray can hit its own face and the wall reads 0. Keep the nearest hit per ray, and report min/median to confirm the intended thickness (rays near an edge run along the side wall and inflate the mean).
   - *retention:* the cradle math below.
   - *printability:* the overhang math below.
 - **Assert the volume drop after every boolean cut** — the single highest-value check (catches wrong-direction extrudes, missed booleans).
@@ -113,7 +113,7 @@ For "what angle does it rest at": find the natural tilt by **minimizing CG heigh
 
 A trough retains a cylinder only if **opening width < cylinder diameter**:
 `opening = 2·(r + clearance)·cos(wrap/2 − 90)` must be `< 2r`.
-- **`clearance`** = the print gap you cut the trough oversize by, in mm, **positive** (typical FDM 0.2–0.4 mm so the rod actually inserts; 0 only for a theoretical check). A bigger clearance *widens* the opening → harder to retain, so size wrap against the clearance you'll actually print.
+- **`clearance`** = the **radial** print gap, per side: trough diameter = rod diameter + 2 × `clearance`. In mm, **positive** (typical FDM 0.2–0.4 mm so the rod actually inserts; 0 only for a theoretical check). A bigger clearance *widens* the opening → harder to retain, so size wrap against the clearance you'll actually print.
 - **Angle convention: degrees.** The `90` is degrees and `wrap` is in degrees. In code, `math.cos` takes **radians** — convert: `math.cos(math.radians(wrap/2 - 90))`. A literal `math.cos(wrap/2 - 90)` is silently wrong.
 - **There is no universal wrap angle: solve it from the diameter and clearance.** 220° gave a 1.1 mm snap on a Ø34.1 barrel with 0.5 mm clearance. The same 220° with 0.4 mm clearance lets a rod of Ø12 or less lift straight out, because the opening is wider than the rod. Pick the constriction you want (`snap`, mm) and compute the wrap:
   ```python
