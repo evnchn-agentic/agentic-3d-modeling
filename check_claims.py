@@ -1,4 +1,4 @@
-"""Check selected SKILL.md claims (cradle, wall rays, winding, offset) against real geometry: ~/.venvs/cad/bin/python check_claims.py"""
+"""Check selected SKILL.md claims (cradle, wall rays, winding, 0.10 changes, offset) against real geometry: ~/.venvs/cad/bin/python check_claims.py"""
 import math, pathlib, re
 import build123d, numpy as np, trimesh
 from build123d import (Box, BuildPart, BuildSketch, Face, Plane, Polygon, Polyline, Pos, Sphere, Wire, extrude,
@@ -71,6 +71,14 @@ with BuildPart() as part:
         Polygon(*cw, align=None)
     extrude(amount=5)
 assert part.part.bounding_box().min.Z > -1e-6
+
+# Changed since build123d 0.10: polygons stay where they are drawn, and cutting goes on after a cut splits the solid.
+drawn = Polygon((-20, 14), (-20, 32), (-37, 32)).bounding_box()
+assert abs(drawn.min.X + 37) < 1e-6 and abs(drawn.min.Y - 14) < 1e-6, "Polygon re-centres its points again"
+bar = Box(10, 10, 10) + Pos(0, 0, 5) * Box(10, 10, 10)
+bar -= Box(2, 20, 40)
+bar -= Pos(4, 0, 0) * Box(4, 4, 40)
+assert abs(sum(s.volume for s in bar.solids()) - 1020) < 1e-6, "a cut after a split was lost"
 
 # Offset: fine on a sphere, fails once it is squashed.
 assert offset(Sphere(10), 1).volume > Sphere(10).volume
