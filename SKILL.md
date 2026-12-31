@@ -38,7 +38,7 @@ Failures an agent ships that a human in a workshop wouldn't — embodied knowled
 
 build123d 0.15 (Python + OpenCascade via `nanocct`) gives real fillets, true shell, and STEP (editable B-rep) **and** STL (mesh) from one source; plus `trimesh` (section + proximity), `matplotlib` (Agg, headless), numpy.
 
-**The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`, so the block fails there). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~600 MB):
+**The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`, so the block fails there). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~600 MB; needs [uv](https://docs.astral.sh/uv/getting-started/installation/)):
 ```bash
 # Guard on version and importability, not on the binary existing — an interrupted create leaves
 # bin/python behind, and a binary-only test would skip the install and "succeed" empty.
