@@ -163,6 +163,7 @@ Warping is a printability failure the **CAD model** controls, the same way suppo
 - **Parametric, one source.** Knobs as constants at the top; a dimensional variant is a one-line change or a `VARIANTS` list, **not a forked file**.
 - **Emit BOTH variants, never overwrite one file** — `VARIANTS=[("cap_dev",False),("cap_sleek",True)]` writes both `.step/.stl`. Overwriting a single `cap.stl` lost a good cap once.
 - Opening a part in Bambu Studio without its file dialog (macOS): `open -a BambuStudio file.stl`.
+- **Slicing from the command line (Bambu Studio, macOS): use `slice_bambu.py` next to this file, never the stock profile files directly.** The CLI ignores `inherits` and `include` in a profile, fills the gaps with defaults and usually still exits 0: "Generic PETG" on an A1 mini came out as PLA at 200 °C without the printer's own start code (Bambu Studio 2.9.1). The script resolves the profiles the way the app does and only writes the file if the settings stored in it match the ones asked for (it reports the one thing the CLI changes on purpose: lower acceleration limits, so prints can take longer than from the app). One filament per run; run `python3 slice_bambu.py --help`. Look at the first layer of a new printer or filament yourself before printing.
 
 ## Common mistakes
 
