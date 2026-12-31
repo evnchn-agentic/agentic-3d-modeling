@@ -40,26 +40,29 @@ build123d 0.15 (Python + OpenCascade via `nanocct`) gives real fillets, true she
 
 **The interpreter is `~/.venvs/cad/bin/python`** (on Windows, run the block below in WSL; a native Windows venv has `Scripts/python.exe` instead of `bin/python`, so the block fails there). No single project owns it, so deleting a project can't take it away. Create it if absent (idempotent, ~2 min, ~600 MB):
 ```bash
-# Guard on IMPORTABILITY, not on the binary existing — an interrupted create leaves
+# Guard on version and importability, not on the binary existing — an interrupted create leaves
 # bin/python behind, and a binary-only test would skip the install and "succeed" empty.
-~/.venvs/cad/bin/python -c "import trimesh,numpy,shapely,matplotlib,rtree,scipy,networkx,lxml,fcl; from build123d import insert" 2>/dev/null || {
-  uv venv --clear --python 3.12 ~/.venvs/cad
-  VIRTUAL_ENV=~/.venvs/cad uv pip install \
+check='from importlib.metadata import version; assert version("build123d") == "0.15.0"
+import build123d,nanocct,trimesh,numpy,shapely,matplotlib,rtree,scipy,networkx,lxml,fcl,manifold3d,ezdxf'
+~/.venvs/cad/bin/python -c "$check" 2>/dev/null || {
+  uv venv --clear --managed-python --python 3.12 ~/.venvs/cad &&
+  uv pip install --python ~/.venvs/cad/bin/python \
     'build123d==0.15.0' 'trimesh==4.12.2' 'numpy==2.4.6' 'shapely==2.1.2' \
     'matplotlib==3.10.9' 'rtree==1.4.1' 'networkx==3.6.1' 'scipy==1.17.1' \
     'manifold3d==3.5.2' 'ezdxf==1.4.4' 'nanocct==8.0.2.2' \
     'embreex==4.4.0; sys_platform != "linux" or platform_machine == "x86_64"' 'python-fcl==0.7.0.11' 'lxml==6.1.1'
 }
-~/.venvs/cad/bin/python -c "import build123d,trimesh,fcl,nanocct; print('cad venv ok')"
+~/.venvs/cad/bin/python -c "$check" && echo 'cad venv ok'
 ```
-`--clear` re-creates an existing venv (packages you added yourself are lost), so the repair branch is safe to re-run; it also upgrades a venv from the old 0.10 recipe, because build123d 0.10 has no `insert`. Note that `python-fcl` imports as `fcl`.
-**Keep the pins unless you mean to upgrade.** To upgrade: bump them, re-run your existing build scripts, and diff the exported STEP/STL against the previous output (STEP embeds a `FILE_NAME` timestamp — strip that line first). ARM Linux (Raspberry Pi, Graviton) has no wheel for `embreex`, so the recipe skips it there and trimesh falls back to a slower ray caster. **Headless Linux or a container** also needs `apt-get install libgl1`.
+The block also upgrades a venv with an older build123d. `--clear` deletes the old venv before the new one is installed, including packages you added yourself; to keep it as a fallback, run `mv ~/.venvs/cad ~/.venvs/cad-old` first. If the install is interrupted, run the block again. Note that `python-fcl` imports as `fcl`.
+**Keep the pins unless you mean to upgrade.** To upgrade: bump them and the version in `check`, re-run your existing build scripts, and diff the exported STEP/STL against the previous output (STEP embeds a `FILE_NAME` timestamp — strip that line first). ARM Linux (Raspberry Pi, Graviton) has no wheel for `embreex`, so the recipe skips it there and trimesh falls back to a slower ray caster. **Headless Linux or a container** also needs `apt-get install libgl1`.
 **Do NOT borrow another project's venv.** It disappears when that project is cleaned up, and one built on Homebrew's Python breaks at the next `brew upgrade`. If this venv breaks, re-run the create block.
 
 **Scripts written for build123d 0.10** mostly run unchanged, but check these:
 - **`Polygon(...)` no longer re-centres its points** (since 0.11). 0.10 moved every polygon to the middle of its bounding box unless you passed `align=None`, so a brace drawn at Z 14–32 could end up under the bed. Write `align=None` if a script must run on both.
-- **On 0.10, a cut could stop all later cuts** (fixed in 0.11). If `+` had joined the part and a cut then split it in two, the result was a plain list, and `part -= hole` on a list does nothing and raises nothing. Such parts, exported from 0.10, are missing every cut after the split: rebuild them and compare volumes.
-- `from OCP.X import Y` is now `from nanocct.X import Y`, and `Vector.to_tuple()` is gone: use `tuple(v)`. `vtk` no longer comes along; install it if you render with it.
+- **On 0.10, a cut could stop all later cuts** (fixed in 0.11). If `+` had joined the part and a cut then split it in two, the result was a `ShapeList`, and `part -= hole` on one removes matching list items instead of cutting, without an error. Such parts, exported from 0.10, are missing every cut after the split: rebuild them and compare volumes.
+- `from OCP.X import Y` is now `from nanocct.X import Y`, and some direct kernel calls also changed how they return values (see the [0.15.0 release notes](https://github.com/build123d/build123d/releases/tag/v0.15.0)). `Vector.to_tuple()` is gone: use `tuple(v)`. `vtk` no longer comes along; install it if you render with it.
+- **`Plane.rotated` now turns about the plane's own axes** (since 0.14), so angles on any plane other than XY can point elsewhere. An empty result is no longer `None`: test `if not shape`.
 - `add()`, `SortBy` and `Solid.make_loft` give a `DeprecationWarning` and are due to be removed in 1.0: use `insert()`, `Edge.length` (or another shape property) and `Solid.loft`.
 
 **Why 3.12:** build123d 0.15 needs 3.12 or newer, and these pins were tested on 3.12. Never `--break-system-packages`.
