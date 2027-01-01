@@ -17,10 +17,12 @@ with tempfile.TemporaryDirectory() as tmp:
     # Comparing: formatting is not a difference, a value is.
     for asked, got in (("1.0", "1"), ("0x1.0", "0,1"), ("0X0", "0x0"), ("100", "100%"), (["0"], ["0", "0"]), (["5", "5"], ["5"])):
         assert s.same(asked, got), (asked, got)
-    for asked, got in (("PETG", "PLA"), ("50%", "50"), (["75", "70"], ["75"]), (["0"], []), (["255"], ["200"])):
+    for asked, got in (("PETG", "PLA"), ("50%", "50"), (["75", "70"], ["75"]), (["0"], []), (["255"], ["200"]), (["255"], ["255", "200"])):
         assert not s.same(asked, got), (asked, got)
     assert s.differences({"machine_max_acceleration_x": ["20000"]}, {"machine_max_acceleration_x": ["6000"]}) == []
     assert s.differences({"machine_max_acceleration_x": ["6000"]}, {"machine_max_acceleration_x": ["20000"]})
+    for got in ({}, {"nozzle_temperature_initial_layer": ["200"]}):
+        assert s.differences({"nozzle_temperature_initial_layer": ["255"]}, got), got
     assert s.differences({"old_key": "1"}, {}) == [] and s.differences({"brim_tpye": "x"}, {}, ["brim_tpye"])
 
     # A slicer that hangs (it can sit behind a dialog) is stopped, and a file from an earlier run does not stay behind.
@@ -36,7 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def fake(model, out):
         return subprocess.run([sys.executable, s.__file__, tmp / model, "-o", out, "--printer", "machine", "--process", "process", "--filament", "filament",
                                "--plate", "Cool Plate", "--profiles", tmp, "--exe", hang, "--timeout", "1"], capture_output=True, text=True)
-    for model, out, said in (("a.3mf", old, "must be a .stl"), ("a.stl", tmp / "a.stl", "must end in")):
+    (tmp / "a.stl").write_text("")
+    for model, out, said in (("typo.stl", old, "no such file"), ("a.3mf", old, "must be a .stl"), ("a.stl", tmp / "a.stl", "must end in")):
         assert said in fake(model, out).stderr and old.exists()
     assert "did not finish in 1 s" in fake("a.stl", old).stderr and not old.exists()
 
@@ -65,5 +68,5 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run([sys.executable, "-c", broken, tmp / "cube.stl", "-o", tmp / "bad.gcode.3mf", "--printer", "Bambu Lab A1 mini 0.4 nozzle",
                         "--process", "0.20mm Standard @BBL A1M", "--filament", "Generic PETG @BBL A1M", "--plate", "Textured PEI Plate"],
                        capture_output=True, text=True, cwd=pathlib.Path(s.__file__).parent)
-    assert r.returncode and not (tmp / "bad.gcode.3mf").exists(), r.stdout + r.stderr
+    assert "NOT written" in r.stderr and not (tmp / "bad.gcode.3mf").exists(), r.stdout + r.stderr
 print("ok")

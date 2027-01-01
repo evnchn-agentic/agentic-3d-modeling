@@ -16,9 +16,10 @@ import argparse, json, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfi
 
 APP = pathlib.Path("/Applications/BambuStudio.app/Contents")
 UPDATED = pathlib.Path.home() / "Library/Application Support/BambuStudio/system"  # what the app itself uses
-PLATES = ("Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate", "3D Effect Plate")
+PLATES = ("Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate")  # not the 3D Effect Plate: the CLI refuses it
 KINDS = ("machine", "process", "filament")
 LIMIT = re.compile("machine_max_(acceleration|speed|jerk)_")
+MUST = re.compile("nozzle_temperature|nozzle_diameter$|filament_(type|diameter)$|curr_bed_type$|(?!effect).*_plate_temp|machine_(start|end)_gcode$")
 META = {"name", "type", "from", "inherits", "include", "instantiation", "setting_id", "filament_id", "description"}
 
 
@@ -47,8 +48,10 @@ def same(asked, got):
     """Equal apart from how the slicer prints it: 1.0 -> 1, 0x1 -> 0,1, 100 -> 100%, one value -> one per filament."""
     if isinstance(asked, list) or isinstance(got, list):
         asked, got = ([v] if not isinstance(v, list) else v for v in (asked, got))
-        got = got + got[-1:] * (len(asked) - len(got))  # it also drops repeats of one value
-        return len(got) >= len(asked) and all(map(same, asked, got))
+        if not asked or not got:
+            return asked == got
+        n = max(len(asked), len(got))  # it also drops repeats of one value
+        return all(same((asked + asked[-1:] * n)[i], (got + got[-1:] * n)[i]) for i in range(n))
     asked, got = str(asked), str(got)
     if not asked.endswith("%"):  # the slicer adds % only to settings that are always a percentage
         got = got.removesuffix("%")
@@ -64,13 +67,13 @@ def capped(key, asked, got):
 
 
 def differences(asked, got, by_hand=()):
-    """Settings whose value in the sliced file is not the one asked for. Unknown keys count only if set by hand."""
+    """Settings whose value in the sliced file is not the one asked for. Unknown keys count if set by hand or in MUST."""
     out = []
     for k, v in asked.items():
         if k in META or k.startswith("filament_dev_"):  # filament_dev_*: drying-box data, not used for slicing
             continue
         if k not in got:
-            if k in by_hand:
+            if k in by_hand or MUST.match(k):
                 out.append(f"{k}: Bambu Studio has no such setting")
         elif not same(v, got[k]) and (k in by_hand or not capped(k, v, got[k])):
             out.append(f"{k}: asked {v!r}, got {got[k]!r}")
@@ -95,6 +98,8 @@ def main():
         p.error(f"--set needs KEY=VALUE, got {bad[0]!r}")
     if not a.model.lower().endswith((".stl", ".step", ".stp")):  # a .3mf can hold per-object settings this does not check
         p.error("the model must be a .stl or .step file")
+    if not pathlib.Path(a.model).is_file():
+        p.error(f"no such file: {a.model}")
     if not a.output.endswith(".gcode.3mf"):
         p.error("the output must end in .gcode.3mf")
 
@@ -115,7 +120,7 @@ def main():
             home[key] = [value] * len(home[key]) if isinstance(home.get(key), list) else value
     asked = settings["machine"] | settings["process"] | settings["filament"]  # a few keys are in two; filament wins
 
-    pathlib.Path(a.output).unlink(missing_ok=True)
+    pathlib.Path(a.output).unlink(missing_ok=True)  # so that nobody prints the old one after a failed run
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         for kind in KINDS:
