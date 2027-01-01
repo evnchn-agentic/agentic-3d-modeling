@@ -8,10 +8,11 @@
 Bambu Studio's CLI reads each profile file alone: it ignores "inherits" and "include", fills the gaps with
 defaults, and usually exits 0. A stock PETG profile then prints as PLA at 200 C under the name "Generic PETG".
 This resolves the profiles the way the app does, slices, and compares the settings stored in the result with
-the ones asked for. The output file only appears when they agree. Two exceptions: profile keys this version of
-Bambu Studio does not know are skipped, and lower speed limits are accepted and reported. Standard library only.
+the ones asked for. The output file only appears when they agree; an older one is removed first. Two exceptions:
+profile keys this version of Bambu Studio does not know are skipped, and lower speed limits are accepted and
+reported. Standard library only.
 """
-import argparse, json, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
 
 APP = pathlib.Path("/Applications/BambuStudio.app/Contents")
 UPDATED = pathlib.Path.home() / "Library/Application Support/BambuStudio/system"  # what the app itself uses
@@ -78,12 +79,13 @@ def differences(asked, got, by_hand=()):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("model")
+    p.add_argument("model", help="one .stl or .step file")
     p.add_argument("-o", "--output", required=True, help="the .gcode.3mf to write")
     for k in ("printer", "process", "filament"):
         p.add_argument(f"--{k}", required=True, metavar="NAME", help="profile name as the app shows it")
     p.add_argument("--plate", required=True, choices=PLATES)
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override one setting (repeatable)")
+    p.add_argument("--timeout", type=float, default=600, metavar="SECONDS")
     p.add_argument("--exe", default=APP / "MacOS/BambuStudio")
     p.add_argument("--profiles", type=pathlib.Path, help="folder holding BBL.json and BBL/",
                    default=UPDATED if (UPDATED / "BBL.json").exists() else APP / "Resources/profiles")
@@ -91,6 +93,10 @@ def main():
 
     if bad := [s for s in a.set if "=" not in s]:
         p.error(f"--set needs KEY=VALUE, got {bad[0]!r}")
+    if not a.model.lower().endswith((".stl", ".step", ".stp")):  # a .3mf can hold per-object settings this does not check
+        p.error("the model must be a .stl or .step file")
+    if not a.output.endswith(".gcode.3mf"):
+        p.error("the output must end in .gcode.3mf")
 
     files, settings = index(a.profiles), {}
     for kind, name in zip(KINDS, (a.printer, a.process, a.filament)):
@@ -109,15 +115,21 @@ def main():
             home[key] = [value] * len(home[key]) if isinstance(home.get(key), list) else value
     asked = settings["machine"] | settings["process"] | settings["filament"]  # a few keys are in two; filament wins
 
+    pathlib.Path(a.output).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         for kind in KINDS:
             (tmp / f"{kind}.json").write_text(json.dumps(settings[kind]))
-        run = subprocess.run([a.exe, "--load-settings", f"{tmp}/machine.json;{tmp}/process.json",
-                              "--load-filaments", f"{tmp}/filament.json", "--curr-bed-type", a.plate,
-                              "--arrange", "1", "--orient", "0", "--slice", "0", "--outputdir", tmp,
-                              "--export-3mf", "out.gcode.3mf", pathlib.Path(a.model).resolve()],
-                             capture_output=True, text=True, errors="replace")
+        cmd = [a.exe, "--load-settings", f"{tmp}/machine.json;{tmp}/process.json",
+               "--load-filaments", f"{tmp}/filament.json", "--curr-bed-type", a.plate,
+               "--arrange", "1", "--orient", "0", "--slice", "0", "--outputdir", tmp,
+               "--export-3mf", "out.gcode.3mf", pathlib.Path(a.model).resolve()]
+        # Its own home folder: after a few crashes macOS asks "reopen the windows?" and the slicer waits behind that dialog.
+        env = os.environ | {"CFFIXED_USER_HOME": str(tmp)}
+        try:
+            run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=a.timeout, env=env)
+        except subprocess.TimeoutExpired:
+            sys.exit(f"Bambu Studio did not finish in {a.timeout:g} s; nothing was written")
         if run.returncode or not (tmp / "out.gcode.3mf").exists():
             result = tmp / "result.json"
             why = json.loads(result.read_text()).get("error_string") if result.exists() else run.stdout[-800:] + run.stderr[-800:]

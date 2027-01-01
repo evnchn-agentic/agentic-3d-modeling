@@ -23,6 +23,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert s.differences({"machine_max_acceleration_x": ["6000"]}, {"machine_max_acceleration_x": ["20000"]})
     assert s.differences({"old_key": "1"}, {}) == [] and s.differences({"brim_tpye": "x"}, {}, ["brim_tpye"])
 
+    # A slicer that hangs (it can sit behind a dialog) is stopped, and a file from an earlier run does not stay behind.
+    old, hang = tmp / "old.gcode.3mf", tmp / "hang"
+    old.write_text("old")
+    hang.write_text("#!/bin/sh\nexec sleep 60\n")
+    hang.chmod(0o755)
+    (tmp / "BBL").mkdir()
+    (tmp / "BBL.json").write_text(json.dumps({f"{k}_list": [{"name": k, "sub_path": f"{k}.json"}] for k in s.KINDS}))
+    for k in s.KINDS:
+        (tmp / f"BBL/{k}.json").write_text("{}")
+
+    def fake(model, out):
+        return subprocess.run([sys.executable, s.__file__, tmp / model, "-o", out, "--printer", "machine", "--process", "process", "--filament", "filament",
+                               "--plate", "Cool Plate", "--profiles", tmp, "--exe", hang, "--timeout", "1"], capture_output=True, text=True)
+    for model, out, said in (("a.3mf", old, "must be a .stl"), ("a.stl", tmp / "a.stl", "must end in")):
+        assert said in fake(model, out).stderr and old.exists()
+    assert "did not finish in 1 s" in fake("a.stl", old).stderr and not old.exists()
+
     if not (s.APP / "MacOS/BambuStudio").exists():
         sys.exit("resolving and comparing ok; Bambu Studio not installed, no real slice done")
     v = [(x, y, z) for x in (0, 20) for y in (0, 20) for z in (0, 10)]
